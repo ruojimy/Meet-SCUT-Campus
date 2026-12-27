@@ -102,6 +102,31 @@ function movingShade(root,bones){
  }
 }
 
+// The live UV projection, jaw return and neck share one local-space shade.
+// Do not apply the baked portrait shadow a second time at the mesh boundary.
+const skinField=`
+ vec3 p=atRest;
+ float x=abs(p.x);
+ vec3 cheek=.25*(texture2D(map,vec2(213.,205.)/512.).rgb+
+                  texture2D(map,vec2(301.,205.)/512.).rgb+
+                  texture2D(map,vec2(214.,214.)/512.).rgb+
+                  texture2D(map,vec2(300.,214.)/512.).rgb);
+ vec3 base=mix(vec3(.569,.361,.229),cheek,.39);
+ float back=1.-smoothstep(-.025,.042,p.z);
+ float throat=1.-smoothstep(1.412,1.487,p.y-.34*x);
+ float collar=1.-smoothstep(1.382,1.409,p.y-.18*x);
+ float tendon=exp(-abs(x-.022-.35*(p.y-1.421))*230.);
+ float chin=exp(-pow(abs(p.y-1.441-.37*x)/.039,2.));
+ float roll=1.-smoothstep(.006,.080,p.z);
+ float side=smoothstep(.015,.055,x);
+ float underJaw=exp(-pow(abs(p.y-1.425-.49*x)/.025,2.))*(1.-smoothstep(.022,.071,p.z));
+ float tone=1.-.082*roll-.042*side-.085*chin-.074*throat-.125*underJaw;
+ tone+=.082*smoothstep(.01,.068,p.z)*(1.-smoothstep(1.506,1.549,p.y));
+ tone-=.07*back*smoothstep(1.41,1.50,p.y);
+ tone-=throat*(.14*collar+.037*tendon+.08*back+.045*p.x/.044);
+ float grain=sin(p.x*1781.+p.y*925.)*sin(p.y*2113.-p.z*621.);
+ vec3 skinTone=base*(tone+.009*grain);
+`
 export function student(scene,model){
  const root=new T.Group()
  root.name='Xiaohua'
@@ -140,55 +165,116 @@ export function student(scene,model){
    // Its projection follows the estimated depth mesh and the weighted jaw.
    obj.material=new T.MeshBasicMaterial({map:identity,side:T.DoubleSide})
    obj.material.onBeforeCompile=shader=>{
-    shader.vertexShader='varying vec3 localHead;\n'+shader.vertexShader.replace('#include <begin_vertex>',
-     '#include <begin_vertex>\nlocalHead=position;')
-    shader.fragmentShader='varying vec3 localHead;\n'+shader.fragmentShader.replace('#include <map_fragment>',`
+    shader.vertexShader='varying vec3 atRest;\n'+shader.vertexShader.replace('#include <begin_vertex>',
+     '#include <begin_vertex>\natRest=position;')
+    shader.fragmentShader='varying vec3 atRest;\n'+shader.fragmentShader.replace('#include <map_fragment>',`
      #include <map_fragment>
-     float temple=(1.-smoothstep(.014,.049,localHead.z))*(1.-smoothstep(1.548,1.57,localHead.y));
-     diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.57,.344,.219),temple*.9);
-     diffuseColor.rgb*=.88+.12*smoothstep(1.443,1.482,localHead.y);
+     ${skinField}
+     float sideFade=(1.-smoothstep(.038,.067,p.z))*smoothstep(.024,.053,x);
+     float lowerEdge=1.-smoothstep(1.432,1.458,p.y-.21*x);
+     float outside=1.-smoothstep(.014,.050,p.z);
+     float fade=max(max(sideFade,lowerEdge),outside)*(1.-smoothstep(1.532,1.554,p.y));
+     diffuseColor.rgb=mix(diffuseColor.rgb*vec3(1.01,.996,.994),skinTone,fade);
     `)
    }
    m.map?.dispose()
    m.dispose()
   }else if(m.name==='Parting'){
    m.map=fringe;m.roughness=.55
-   m.color.setRGB(.91,.91,.91)
+   m.color.setRGB(.84,.82,.82)
   }else if(swatches[m.name]){
    m.map=fabric(swatches[m.name])
    m.bumpMap=m.map;m.bumpScale=m.name==='Oxford'?.00011:.00034
-   m.roughness=.86
+   m.roughness=.89
+   if(m.name==='Oxford')m.color.set('#a3bde2')
+   if(m.name==='Linen')m.color.set('#f4eee2')
    tintInBindPose(m,`
     vec3 p=bindPos;
     float cuff=.18*exp(-abs(p.y-.864)*138.);
     float opening=abs(abs(p.x)-.49*(p.y-1.24));
     float neckline=.28*exp(-opening*111.)*smoothstep(1.21,1.27,p.y);
-    float joint=.28*exp(-abs(abs(p.x)-.154)*61.)*smoothstep(1.09,1.26,p.y);
-    float strap=.34*exp(-abs(p.x+(p.y-1.216)*.697)*76.);
+    float joint=.40*exp(-abs(abs(p.x)-.154)*61.)*smoothstep(1.09,1.26,p.y);
+    float strap=.46*exp(-abs(p.x+(p.y-1.216)*.697)*76.);
     float collar=.27*exp(-length((p.xy-vec2(0.,1.398))*vec2(19.,22.)));
+    float hairShadow=exp(-pow(abs(p.x-.106+.16*(p.y-1.34))*42.,2.))*smoothstep(1.217,1.302,p.y)*smoothstep(.02,.09,p.z);
+    float lapel=exp(-abs(abs(p.x)-.048)*54.)*exp(-abs(p.y-1.343)*32.)*smoothstep(.055,.1,p.z);
+    diffuseColor.rgb*=1.-.32*hairShadow-.3*lapel;
+    float seam=abs(p.x)-.166-.08*(1.34-p.y);
+    float press=smoothstep(1.23,1.34,p.y)*exp(-abs(seam)*92.);
+    float arm=smoothstep(.15,.209,abs(p.x))*smoothstep(1.13,1.29,p.y);
+    float crease=p.y-1.29-.70*(abs(p.x)-.177)-.24*p.z;
+    diffuseColor.rgb*=1.-.24*press-.075*arm*exp(-abs(crease+.015)*58.);
     float hem=.36*exp(-abs(p.y-.879)*48.)*step(p.y,.88);
     float underHair=.52*smoothstep(1.19,1.431,p.y)*(1.-smoothstep(-.09,.01,p.z))*(1.-smoothstep(.08,.15,abs(p.x)));
     diffuseColor.rgb*=max(.32,1.-hem-cuff-joint-underHair-collar-smoothstep(.035,.073,p.z)*(strap+neckline));
    `)
-  }else if(m.name==='Neck'||m.name==='Skin'||m.name==='Hands'){
-   m.roughness=.69
+  }else if(m.name==='Neck'||m.name==='Skin'){
+   // Sample the same linearised portrait as the face. The head is already lit.
+   const skin=new T.MeshBasicMaterial({map:identity,side:T.DoubleSide})
+   skin.name=m.name
+   obj.material=skin
+   skin.customProgramCacheKey=()=>skin.name+'-v10'
+   skin.onBeforeCompile=shader=>{
+    shader.vertexShader='varying vec3 atRest;\n'+shader.vertexShader.replace('#include <begin_vertex>',
+     '#include <begin_vertex>\natRest=position;')
+    shader.fragmentShader='varying vec3 atRest;\n'+shader.fragmentShader.replace('#include <map_fragment>',`
+     ${skinField}
+     vec3 neck=skinTone;
+     vec2 ear=vec2((x-.071)/.0106,(p.y-1.527)/.0228);
+     float rad=length(ear);
+     float bowl=exp(-dot(ear,ear)*4.6);
+     float helix=exp(-abs(rad-.78)*12.);
+     vec3 blush=base*vec3(1.015,.906,.88);
+     vec3 lobe=blush*(.82+.18*helix-.40*bowl-.25*smoothstep(.15,1.,ear.y)-.14*back);
+     float rim=smoothstep(.63,.96,rad)*smoothstep(.018,.025,p.z);
+     lobe*=1.-.15*rim-.18*smoothstep(.55,.95,ear.x);
+     float concha=length(vec2((x-.072)/.006,(p.y-1.529)/.013));
+     lobe*=1.-.20*exp(-abs(concha-.86)*5.)+.08*exp(-abs(concha-1.16)*8.);
+     float nearEar=smoothstep(.061,.071,x)*smoothstep(1.500,1.513,p.y);
+     vec3 jaw=skinTone;
+     vec3 shade=mix(jaw,lobe,nearEar);
+     diffuseColor.rgb=${skin.name==='Neck'?'neck':'shade'};
+    `)
+   }
+   m.dispose()
+  }else if(m.name==='Hands'){
+   m.roughness=.82
    tintInBindPose(m,`
-    vec3 p=bindPos;
-    float underChin=smoothstep(1.383,1.458,p.y)*(1.-smoothstep(1.48,1.51,p.y));
-    float side=smoothstep(.029,.058,abs(p.x))*(1.-smoothstep(.01,.056,p.z));
-    float cuff=smoothstep(.79,.827,p.y)*(1.-smoothstep(.84,.87,p.y));
-    diffuseColor.rgb*=1.-.24*underChin-.21*side*smoothstep(1.35,1.42,p.y)-.29*cuff;
-    diffuseColor.rgb*=mix(vec3(1.),vec3(1.03,.89,.87),1.-smoothstep(.676,.768,p.y));
+    float cuff=smoothstep(.79,.827,bindPos.y)*(1.-smoothstep(.84,.87,bindPos.y));
+    diffuseColor.rgb*=1.-.29*cuff;
+    diffuseColor.rgb*=mix(vec3(1.),vec3(1.03,.89,.87),1.-smoothstep(.676,.768,bindPos.y));
    `)
   }else if(['Hair','Chestnut','Shine'].includes(m.name)){
-   m.roughness=.51;m.metalness=.04
-   tintInBindPose(m,`
-    vec3 p=bindPos;
-    float fibre=p.x*7400.+p.z*3900.+21.*sin(40.*p.y+15.*p.x);
-    float strand=.22*sin(fibre)+.14*sin(1.74*fibre);
-    float shine=pow(.5+.5*sin(p.y*42.+p.x*19.+sin(p.z*28.)),4.);
-    diffuseColor.rgb*=1.+strand*(1.-smoothstep(1.2,4.,fwidth(fibre)))+.29*shine;
-   `)
+   m.color.set(m.name==='Hair'?'#342627':m.name==='Chestnut'?'#42302c':'#553d33')
+   m.roughness=.56
+   m.metalness=0
+   m.customProgramCacheKey=()=>m.name+'-locks9'
+   m.onBeforeCompile=shader=>{
+    shader.vertexShader='varying vec3 strandPos; varying vec2 strandUV;\n'+shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nstrandPos=position;strandUV=uv;')
+    shader.fragmentShader='varying vec3 strandPos; varying vec2 strandUV;\n'+shader.fragmentShader.replace('#include <color_fragment>',`
+     #include <color_fragment>
+     vec3 p=strandPos;
+     float phase=p.x*2170.+p.z*1125.+7.*sin(p.y*28.+p.x*9.);
+     float gloss=.5+.5*sin(41.*p.y+21.*p.x+11.*p.z);
+     if(strandUV.x>8.){
+      float u=mod(strandUV.x,2.);
+      float id=floor(.5*strandUV.x);
+      float v=strandUV.y;
+      phase=69.*u+id*2.17+1.8*sin(v*10.+id);
+      gloss=.5+.5*cos(v*18.+id*.36+1.8*u);
+      float band=19.*u+id*3.+sin(v*11.+id);
+      float tone=.84+.17*sin(id*2.4)+.3*sin(3.14*u)+.18*sin(band)+.1*cos(1.71*band);
+      float spark=pow(max(0.,sin(band*2.7)),6.)*.29;
+      tone+=spark*(1.-smoothstep(1.,4.,fwidth(band)));
+      diffuseColor.rgb=vec3(.042,.026,.022)*tone;
+      diffuseColor.rgb*=1.-.33*smoothstep(.68,1.,abs(2.*u-1.));
+      if(id>=16.) diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.24,.125,.072),.62*smoothstep(.53,1.,v));
+     }
+     float fibre=.23*sin(phase)+.16*cos(phase*1.67);
+     float keep=1.-smoothstep(1.,5.,fwidth(phase));
+     diffuseColor.rgb*=.9+keep*fibre+.48*gloss*gloss*gloss;
+    `)
+   }
   }
  })
  const euler=new T.Euler(),q=new T.Quaternion()

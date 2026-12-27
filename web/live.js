@@ -73,20 +73,50 @@ class NeuralFace {
    uniform highp sampler3D volume;
    uniform sampler2D axis,color;
    uniform float mouth;
+   uniform highp sampler2DArray lips;
+   uniform float pose8[32];
+   uniform float enabled8;
    out vec4 pixel;
    void main(){
     vec2 p=vec2(gl_FragCoord.x,512.-gl_FragCoord.y)/512.;
     vec4 xyzr=texture(axis,p);
     float depth=tanh(xyzr.z+(mouth-.4)*1.5)*.5+.5;
     vec3 c=texture(volume,vec3(p+xyzr.xy*(10./512.),depth)).rgb;
-    pixel=vec4(c+.24*vec3(xyzr.w,texture(color,p).xy),1.);
+    c+=.24*vec3(xyzr.w,texture(color,p).xy);
+    vec2 uv=(p*512.-vec2(176.,192.))/vec2(160.,128.);
+    vec2 edge=min(uv,1.-uv);
+    float mask=enabled8*smoothstep(.01,.20,min(edge.x,edge.y));
+    if(mask>0.){
+     vec3 rgb=texture(lips,vec3(uv,0.)).rgb;
+     for(int i=0;i<32;i++){
+      rgb+=(texture(lips,vec3(uv,float(i+1))).rgb-vec3(128./255.))*(pose8[i]/127.);
+     }
+     c=mix(c,clamp(rgb,0.,1.),mask);
+    }
+    pixel=vec4(c,1.);
    }`)
   for(const [i,name] of ['volume','axis','color'].entries())g.uniform1i(g.getUniformLocation(this.final,name),i+1)
+  this.lips=texture(4,array,g.LINEAR)
+  g.texImage3D(array,0,g.RGB8,1,1,1,0,g.RGB,g.UNSIGNED_BYTE,null)
+  g.uniform1i(g.getUniformLocation(this.final,'lips'),4)
+  this.pose8=g.getUniformLocation(this.final,'pose8[0]')
+  this.enabled8=g.getUniformLocation(this.final,'enabled8')
+  this.weights=new Float32Array(32)
   this.jaw=g.getUniformLocation(this.final,'mouth')
   this.render(new Float32Array(10))
   if(g.getError()!==g.NO_ERROR)throw Error('WebGL initialization failed')
  }
- render(v){
+ install8(data){
+  const [version,n,w,h]=new Uint32Array(data,0,4)
+  if(version!==8||w!==160||h!==128||!n||data.byteLength!==16+156*n+33*w*h*3)throw Error('Invalid V8 face')
+  const g=this.g
+  g.activeTexture(g.TEXTURE4)
+  g.bindTexture(g.TEXTURE_2D_ARRAY,this.lips)
+  g.texImage3D(g.TEXTURE_2D_ARRAY,0,g.RGB8,w,h,33,0,g.RGB,g.UNSIGNED_BYTE,new Uint8Array(data,16+156*n))
+  if(g.getError()!==g.NO_ERROR)throw Error('V8 texture unavailable')
+  this.bank=new Float32Array(data,16,n*39)
+ }
+ render(v,lip){
   const g=this.g,h=this.hidden,z=this.controls
   for(let i=0;i<10;i++)z[i]=v[i]/this.norm[i]
   z[10]=1
@@ -109,6 +139,19 @@ class NeuralFace {
   g.bindFramebuffer(g.FRAMEBUFFER,null)
   g.viewport(0,0,512,512)
   g.uniform1f(this.jaw,z[5])
+  const active=!!(this.bank&&lip)
+  g.uniform1f(this.enabled8,active?1:0)
+  if(active){
+   const b=this.bank,w=this.weights
+   w.fill(0)
+   for(let i=0;i<b.length;i+=39){
+    let r=0
+    for(let j=0;j<7;j++)r+=(b[i+j]-lip[j])**2
+    const k=Math.exp(-2.3*r)+.23*Math.exp(-14*r)+.3
+    for(let j=0;j<32;j++)w[j]+=k*b[i+7+j]
+   }
+   g.uniform1fv(this.pose8,w)
+  }
   g.drawArrays(g.TRIANGLES,0,3)
  }
 }
@@ -127,6 +170,11 @@ const actor={
    const data=await fetch('/actor.bin',{cache:'no-store'}).then(r=>{if(!r.ok)throw Error('Actor unavailable');return r.arrayBuffer()})
    this.renderer=new NeuralFace(canvas,data)
    this.mode='实时神经渲染'
+   fetch('/face8.bin').then(r=>r.arrayBuffer()).then(data=>{
+    if(!this.renderer)return
+    this.renderer.install8(data)
+    this.mode='实时神经渲染 · V8'
+   }).catch(e=>console.warn('V8 unavailable',e))
    canvas.addEventListener('webglcontextlost',e=>{e.preventDefault();this.fallback()},{once:true})
    const move=e=>{
     const b=canvas.getBoundingClientRect()
@@ -153,8 +201,8 @@ const actor={
   this.speakingAt=performance.now()/1000
   this.nodAt=this.speakingAt+.15
  },
- frame(now,control){
-  if(now-this.last<29||!this.renderer||!$('ended').hidden)return
+ frame(now,control,lip){
+  if(now-this.last<(lip?14:29)||!this.renderer||!$('ended').hidden)return
   const t=now/1000,dt=Math.min(.12,(now-this.last)/1000)
   this.last=now
   const {sin,cos,exp,random,min,max,PI}=Math
@@ -191,7 +239,12 @@ const actor={
   ease(7,min(1.5,max(-1.5,-.08*v[1]+this.targetX+this.lookX*pointing+ponder*.8-(scenic?.92:0))),13)
   ease(8,min(.98,max(-.98,this.targetY+this.lookY*pointing*.61-ponder*.47)),14)
   ease(9,.22*pulse+.54*attend+.26*energy+.3*ponder+style.brow)
-  this.renderer.render(v)
+  // The animated mesh already turns and nods. Keep its portrait projection aligned.
+  if(roam?.active&&this.renderer.bank&&(lip||!player)){
+   const aligned=v.slice()
+   aligned[0]=aligned[1]=aligned[2]=0
+   this.renderer.render(aligned,lip||[0,.27,0,0,0,.52,0])
+  }else this.renderer.render(v)
   this.frames++;this.counter++
   if(now-this.countAt>=1000){
    this.fps=Math.round(1000*this.counter/(now-this.countAt));this.countAt=now;this.counter=0

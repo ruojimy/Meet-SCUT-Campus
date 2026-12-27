@@ -19,6 +19,7 @@ import hashlib
 import struct
 import speech
 import articulation
+import face8
 try:
     import brain
 except ImportError:
@@ -46,7 +47,12 @@ def synthesize(text):
 @functools.lru_cache(maxsize=32)
 def voice(text):
     wav=synthesize(text)
-    meta=json.dumps(articulation.analyze(wav,text),ensure_ascii=False,separators=(',',':')).encode()
+    motion=articulation.analyze(wav,text)
+    try:
+        motion["face8"]=face8.generate(wav,text,motion["frames"])
+    except Exception:
+        traceback.print_exc()  # Keep the legacy audio and jaw controls on failure.
+    meta=json.dumps(motion,ensure_ascii=False,separators=(',',':')).encode()
     return struct.pack("<I",len(meta))+meta+wav
 
 
@@ -85,7 +91,7 @@ class Handler(BaseHTTPRequestHandler):
         if path=="/api/state":return self.send(200,state())
         if path=="/": path="/index.html"
         walk_asset = re.fullmatch(r"/walk/(?:[a-z]+\.js|walk\.css|(?:wushan|town|international)\.json|THREE-LICENSE\.txt|xiaohua\.glb|surfaces/clouds\.hdr|surfaces/[a-z_0-9]+\.jpg)",path)
-        if walk_asset or re.fullmatch(r"/(index\.html|(?:app|mic|worklet|live|explore|panorama|practice|dialogue)\.js|actor\.bin|(?:ui|explore)\.css|(?:scenes|landmarks)\.json|xiaohua\.png|frames/[012]-\d{1,3}\.webp|(?:panos|photos)/[a-z_]+\.jpg|[a-z]+\.svg)",path):
+        if walk_asset or re.fullmatch(r"/(index\.html|(?:app|mic|worklet|live|explore|panorama|practice|dialogue)\.js|(?:actor|face8)\.bin|(?:ui|explore)\.css|(?:scenes|landmarks)\.json|xiaohua\.png|frames/[012]-\d{1,3}\.webp|(?:panos|photos)/[a-z_]+\.jpg|[a-z]+\.svg)",path):
             file=WEB/path[1:]
             if file.is_file():
                 types={".js":"text/javascript",".webp":"image/webp",".svg":"image/svg+xml",".glb":"model/gltf-binary",".hdr":"image/vnd.radiance"}

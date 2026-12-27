@@ -8,6 +8,8 @@
 
 小华沿用通话中的实时人脸，讲解和走路由 54 根骨骼驱动。点「近景」观察表情、口型和手势，切回「跟随」看她沿路行走。单校区从 1× 自然步速开始。三校精华游从 12× 开始，可点倍速按钮切换。
 
+**近景口型与人物模型**　3D 讲解使用普通话音素时序控制嘴部。下颌、侧脸和颈部共用肤色采样，头发和上衣保留骨骼动画。调用方式、资源依赖和验证步骤见[面部与口型说明](FACE.md)。下方 Blender 文件为基础造型，当前运行模型为 `web/walk/xiaohua.glb`。
+
 [两版画面对照](Results/walk-comparison.html) · [有声实机演示](Results/3D-Xiaohua.mp4) · [人物近景](Results/3D-Portrait.png) · [可编辑的 Blender 模型](Results/Xiaohua-Rig.blend) · [操作、实景参考与验证方法](notes/三维校园.md)
 
 [五山广场](Results/3D-Wushan.png) · [带路画面](Results/3D-Guide.png) · [百步梯](Results/3D-Stairs.png) · [大学城图书馆](Results/3D-Town.png) · [广州国际校区图书馆](Results/3D-International.png)

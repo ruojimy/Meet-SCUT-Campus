@@ -33,7 +33,7 @@ async function request(path,data){
 const sceneNames={wushan:'五山校区',town:'大学城校区',international:'广州国际校区'}
 let scenes,info,history=[],current,serial=0,stage='在线',auto=false,sound=true,subs=true,speed=1
 let ac,player,started,track,segments=[],volume,stream,micNode,micCtx,continuous=true,conversation=0,monitor
-let face=null
+let face=null,lipTrack=null
 const frames=[[],[],[]]
 let pose=0,nextPose=0,frame=0,last=0
 async function preload(){
@@ -50,19 +50,25 @@ async function preload(){
 }
 function animate(now){
  requestAnimationFrame(animate)
- let jaw=0,control=[0,0,0]
+ let jaw=0,control=[0,0,0],lip=null
  if(player){
   const t=(ac.currentTime-started)*speechRate
   const f=Math.max(0,t*50-.5),i=Math.floor(f),k=f-i
   if(track[i])control=track[i].map((a,j)=>a*(1-k)+(track[i+1]?.[j]||0)*k)
   if(control[0]>.08)jaw=control[1]>.4?5:control[1]<-.32?6:Math.min(4,Math.ceil(control[0]*3.95))
+  if(roam?.active && actor.renderer?.bank && lipTrack?.length){
+   const pos=Math.min(lipTrack.length-1,Math.max(0,t*60)),a=Math.floor(pos),w=pos-a
+   lip=lipTrack[a].map((x,j)=>x+((lipTrack[a+1]?.[j]??x)-x)*w)
+   control[0]=lip[0]*1.7
+   control[1]=Math.min(1.18,Math.max(-1.18,-lip[3]-.55*lip[2]))
+  }
   const seg=segments.find(e=>t<=e.until)
   if(seg?.mood&&actor.mood!==seg.mood)actor.mood=seg.mood
   if(subs&&seg&&$('caption').textContent!==seg.text)$('caption').textContent=seg.text
  }
  if(!face){
   const n=actor.frames
-  actor.frame(now,control)
+  actor.frame(now,control,lip)
   if(roam?.active&&actor.frames!==n)roam.portrait($('face'),control[0])
   return
  }
@@ -139,7 +145,7 @@ async function speak(card){
    toast('语音暂时不可用，回答已显示在对话记录中');holdTrip();done();return
   }
   if(i+1<script.length)pending=load(i+1)
-  track=meta.frames;segments=meta.segments.map(seg=>({...seg,mood:moodFor(card,seg.text)}))
+  track=meta.frames;lipTrack=meta.face8;segments=meta.segments.map(seg=>({...seg,mood:moodFor(card,seg.text)}))
   const emotional=moodFor(card,script[i])
   const rate=Math.min(1.38,Math.max(.8,baseRate*tones[emotional].rate))
   player=ac.createBufferSource();speechRate=rate;player.buffer=tempo(ac,buffer,rate)
